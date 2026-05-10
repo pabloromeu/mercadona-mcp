@@ -50,6 +50,7 @@ ENV/
 .venv
 
 # Project Specific (Data & Auth)
+.mercadona_auth.json
 auth_config.json
 orders_dump.json
 smart_cart_calculation.json

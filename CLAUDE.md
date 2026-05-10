@@ -34,10 +34,10 @@ Four source files under `src/`:
 
 | File | Purpose |
 |------|---------|
-| `~/.mercadona_auth.json` | Session token, UUID, warehouse/postal code |
+| `.mercadona_auth.json` (project root, gitignored) | Session token, UUID, warehouse/postal code |
 | `~/.mercadona_orders_cache_<uuid>.json` | Incremental order history cache per customer |
 | `~/smart_cart_calculation.json` | Latest smart cart recommendation output |
 
-Override auth path with: `MERCADONA_AUTH_FILE=/path/to/auth.json`
+Auth path set via `MERCADONA_AUTH_FILE` env var in the MCP config (points to project root).
 
 Default warehouse fallback: `"4115"` (Valencia).
