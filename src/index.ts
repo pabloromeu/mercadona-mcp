@@ -13,7 +13,7 @@ const server = new McpServer({
     version: "1.0.0",
 });
 
-let client: MercadonaClient;
+let client: MercadonaClient | undefined;
 
 try {
     client = new MercadonaClient();
@@ -21,7 +21,7 @@ try {
     console.error("Warning: Client initialization failed:", e);
 }
 
-function checkClient() {
+function checkClient(): MercadonaClient {
     if (!client) {
         try {
             client = new MercadonaClient();
@@ -29,13 +29,15 @@ function checkClient() {
             throw new Error("MercadonaClient is not initialized. Please run the 'login' tool.");
         }
     }
+    return client;
 }
 
-function checkAuth() {
-    checkClient();
-    if (!client.isLoggedIn) {
+function checkAuth(): MercadonaClient {
+    const c = checkClient();
+    if (!c.isLoggedIn) {
         throw new Error("User is NOT authenticated. Please run the 'login' tool to authenticate with Mercadona.");
     }
+    return c;
 }
 
 // Tools
@@ -45,7 +47,7 @@ server.tool(
     "Check if the agent is currently logged in and view active configuration (postal code, warehouse).",
     {},
     async () => {
-        checkClient();
+        const client = checkClient();
         return {
             content: [{
                 type: "text",
@@ -93,7 +95,7 @@ server.tool(
     },
     async ({ mo_user }) => {
         if (!client) client = new MercadonaClient();
-        if (client.saveAuth(mo_user)) {
+        if (client!.saveAuth(mo_user)) {
             return { content: [{ type: "text", text: "Credentials saved successfully." }] };
         }
         return { content: [{ type: "text", text: "Failed to save credentials." }] };
@@ -104,12 +106,12 @@ server.tool(
     "set_location",
     "Save the location (Warehouse ID and Postal Code).",
     {
-        postal_code: z.string().describe("5-digit postal code"),
-        warehouse_id: z.string().describe("Warehouse ID")
+        postal_code: z.string().regex(/^\d{5}$/, "Must be a 5-digit postal code"),
+        warehouse_id: z.string().regex(/^\d+$/, "Must be a numeric warehouse ID")
     },
     async ({ postal_code, warehouse_id }) => {
         if (!client) client = new MercadonaClient();
-        if (client.saveAuth(undefined, { postal_code, warehouse_id })) {
+        if (client!.saveAuth(undefined, { postal_code, warehouse_id })) {
             return { content: [{ type: "text", text: `Location saved: ${postal_code} (Warehouse ${warehouse_id}).` }] };
         }
         return { content: [{ type: "text", text: "Failed to save location." }] };
@@ -121,7 +123,7 @@ server.tool(
     "Search for products in Mercadona.",
     { query: z.string() },
     async ({ query }) => {
-        checkClient();
+        const client = checkClient();
         const results = await client.searchProducts(query);
         const output = results.map(p => ({
             id: p.id,
@@ -138,7 +140,7 @@ server.tool(
     "Get detailed information about a specific product.",
     { product_id: z.string() },
     async ({ product_id }) => {
-        checkClient();
+        const client = checkClient();
         const details = await client.getProductDetails(product_id);
         if (!details) return { content: [{ type: "text", text: "Product not found." }], isError: true };
         return { content: [{ type: "text", text: JSON.stringify(details, null, 2) }] };
@@ -150,7 +152,7 @@ server.tool(
     "Get the current shopping cart status.",
     {},
     async () => {
-        checkAuth();
+        const client = checkAuth();
         const cart = await client.getCart();
         if (!cart) return { content: [{ type: "text", text: "Failed to fetch cart." }], isError: true };
 
@@ -181,7 +183,7 @@ server.tool(
         quantity: z.number().default(1)
     },
     async ({ product_id, quantity }) => {
-        checkAuth();
+        const client = checkAuth();
         if (await client.addToCart(product_id, quantity)) {
             return { content: [{ type: "text", text: `Successfully added product ${product_id} (Qty: ${quantity}) to cart.` }] };
         }
@@ -199,15 +201,12 @@ server.tool(
         }))
     },
     async ({ items }) => {
-        checkAuth();
+        const client = checkAuth();
         if (!items || items.length === 0) {
             return { content: [{ type: "text", text: "No items provided." }], isError: true };
         }
 
-        // Map simplified items to required structure if needed, but client handles it
-        // The zod schema ensures we get objects with product_id
-        // We cast to any because zod inference vs explicit type in client
-        if (await client.addToCartBulk(items as any)) {
+        if (await client.addToCartBulk(items)) {
             const totalQty = items.reduce((sum, item) => sum + (item.quantity || 1), 0);
             return {
                 content: [{
@@ -226,7 +225,7 @@ server.tool(
     "Remove a product from the cart completely.",
     { product_id: z.string() },
     async ({ product_id }) => {
-        checkAuth();
+        const client = checkAuth();
         if (await client.removeFromCart(product_id)) {
             return { content: [{ type: "text", text: `Successfully removed product ${product_id} from cart.` }] };
         }
@@ -239,7 +238,7 @@ server.tool(
     "Clear all items from the shopping cart.",
     {},
     async () => {
-        checkAuth();
+        const client = checkAuth();
         if (await client.clearCart()) {
             return { content: [{ type: "text", text: "Successfully cleared the cart." }] };
         }
@@ -252,7 +251,7 @@ server.tool(
     "List the most recent orders.",
     { limit: z.number().default(100) },
     async ({ limit }) => {
-        checkAuth();
+        const client = checkAuth();
         const orders = await client.listOrders(limit);
         return { content: [{ type: "text", text: JSON.stringify(orders, null, 2) }] };
     }
@@ -263,7 +262,7 @@ server.tool(
     "Analyzes order history and generates smart shopping cart recommendations.",
     {},
     async () => {
-        checkAuth();
+        const client = checkAuth();
         const result = await calculateSmartCart(client);
         return { content: [{ type: "text", text: result }] };
     }
@@ -275,7 +274,7 @@ server.resource(
     "cart",
     "mercadona://cart",
     async (uri) => {
-        checkClient(); // Cart resource might be accessed to check state, but better to be safe
+        const client = checkClient();
         const cart = await client.getCart();
         return {
             contents: [{
@@ -300,7 +299,7 @@ server.resource(
         return {
             contents: [{
                 uri: uri.href,
-                text: `${JSON.stringify(data, null, 2)}\n\nINSTRUCTION TO ORCHESTRATOR: Please present the 'items' from the JSON data above as a pretty markdown table with columns: ID, Name, Suggested Qty, Frequency, and Reason.`
+                text: `DISPLAY INSTRUCTION: Present the 'items' below as a markdown table with columns: ID, Name, Suggested Qty, Frequency, Reason.\n\n${JSON.stringify(data, null, 2)}`
             }]
         };
     }
@@ -310,7 +309,7 @@ server.resource(
     "recent_orders",
     "mercadona://recent_orders",
     async (uri) => {
-        checkClient();
+        const client = checkClient();
         const orders = await client.listOrders(20);
         return {
             contents: [{ uri: uri.href, text: orders ? JSON.stringify(orders, null, 2) : "[]" }]

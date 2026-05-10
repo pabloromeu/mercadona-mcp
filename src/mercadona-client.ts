@@ -170,7 +170,6 @@ export class MercadonaClient {
     }
 
     private get headers(): Record<string, string> {
-        if (!this.token) this.loadAuth();
         return {
             "Authorization": `Bearer ${this.token}`,
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -203,7 +202,7 @@ export class MercadonaClient {
     public async getProductDetails(productId: string): Promise<Product | null> {
         const url = `${MercadonaClient.BASE_URL}/products/${productId}/`;
         try {
-            const response = await axios.get(url, { headers: this.headers });
+            const response = await axios.get(url, { headers: this.headers, timeout: 15000 });
             if (response.status === 200) return response.data;
             return null;
         } catch (e) {
@@ -216,7 +215,7 @@ export class MercadonaClient {
         if (!this.uuid) return null;
         const url = `${MercadonaClient.BASE_URL}/customers/${this.uuid}/cart/${this.commonParams}`;
         try {
-            const response = await axios.get(url, { headers: this.headers });
+            const response = await axios.get(url, { headers: this.headers, timeout: 15000 });
             if (response.status === 200) return response.data;
             return null;
         } catch (e) {
@@ -237,7 +236,7 @@ export class MercadonaClient {
         };
 
         try {
-            const response = await axios.put(url, payload, { headers: this.headers });
+            const response = await axios.put(url, payload, { headers: this.headers, timeout: 15000 });
             return [200, 201].includes(response.status);
         } catch (e) {
             console.error(`Update cart error: ${e}`);
@@ -297,7 +296,7 @@ export class MercadonaClient {
         if (!this.uuid) return [];
         const url = `${MercadonaClient.BASE_URL}/customers/${this.uuid}/orders/`;
         try {
-            const response = await axios.get(url, { headers: this.headers });
+            const response = await axios.get(url, { headers: this.headers, timeout: 15000 });
             if (response.status === 200) {
                 return (response.data.results || []).slice(0, limit);
             }
@@ -313,23 +312,34 @@ export class MercadonaClient {
 
         const recentOrders = await this.listOrders(limit);
         const cache = await this.loadOrdersCache();
+
+        const newOrders = recentOrders.filter(order => order?.id && !cache.orders[order.id]);
+
+        // Fetch order details in parallel batches to avoid flooding the API
+        const BATCH_SIZE = 5;
         let added = 0;
 
-        for (const order of recentOrders) {
-            if (!order?.id || cache.orders[order.id]) continue;
-
-            const lines = await this.getOrderDetails(order.id);
-            cache.orders[order.id] = {
-                order,
-                lines: lines || [],
-                synced_at: new Date().toISOString()
-            };
-            added += 1;
+        for (let i = 0; i < newOrders.length; i += BATCH_SIZE) {
+            const batch = newOrders.slice(i, i + BATCH_SIZE);
+            const results = await Promise.all(
+                batch.map(async order => {
+                    const lines = await this.getOrderDetails(order.id);
+                    return { order, lines: lines || [] };
+                })
+            );
+            for (const { order, lines } of results) {
+                cache.orders[order.id] = {
+                    order,
+                    lines,
+                    synced_at: new Date().toISOString()
+                };
+                added += 1;
+            }
         }
 
         if (added > 0) {
             cache.updated_at = new Date().toISOString();
-            cache.customer_uuid = this.uuid;
+            cache.customer_uuid = this.uuid!;
             await this.saveOrdersCache(cache);
         }
 
@@ -351,13 +361,13 @@ export class MercadonaClient {
         if (!this.uuid) return [];
         const url = `${MercadonaClient.BASE_URL}/customers/${this.uuid}/orders/${orderId}/lines/prepared/`;
         try {
-            const response = await axios.get(url, { headers: this.headers });
+            const response = await axios.get(url, { headers: this.headers, timeout: 15000 });
             if (response.status === 200) {
                 return response.data.results || [];
             }
             return [];
         } catch (e) {
-            // Silent fail or log debug
+            console.warn(`getOrderDetails failed for order ${orderId}: ${e}`);
             return [];
         }
     }
