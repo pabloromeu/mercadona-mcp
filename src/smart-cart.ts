@@ -99,8 +99,7 @@ export async function calculateSmartCart(client: MercadonaClient): Promise<strin
 
     const output = {
         generated_at: now.toISOString(),
-        items: recommendations,
-        discovery: []
+        items: recommendations
     };
 
     const outputPath = path.join(os.homedir(), 'smart_cart_calculation.json');
